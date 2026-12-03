@@ -1,0 +1,8 @@
+bin/
+*.exe
+*.obj
+*.exp
+*.lib
+tests/test_out.csv
+tests/failed_runs.txt
+__pycache__/

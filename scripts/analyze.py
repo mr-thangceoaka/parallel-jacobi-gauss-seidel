@@ -66,15 +66,28 @@ def summarize(df):
 
 
 def add_speedup(s):
-    """Speedup vs. the sequential run with the same problem / method / stop / n / experiment group."""
-    seq = s[s.impl == "seq"][["group", "problem", "method", "stop", "n", "t_compute_median", "t_total_median"]]
-    seq = seq.rename(columns={"t_compute_median": "seq_compute", "t_total_median": "seq_total"})
-    m = s.merge(seq, on=["group", "problem", "method", "stop", "n"], how="left")
+    """Speedup vs. the sequential run with the same problem / method / stop / n.
+    The sequential run of the same experiment group is preferred; groups without one
+    (e.g. cuda) fall back to the median of the sequential runs of the other groups."""
+    keys = ["problem", "method", "stop", "n"]
+    cols = {"t_compute_median": "seq_compute", "t_total_median": "seq_total"}
+    seq = s[s.impl == "seq"][["group"] + keys + list(cols)].rename(columns=cols)
+    m = s.merge(seq, on=["group"] + keys, how="left")
+    fallback = seq.groupby(keys)[list(cols.values())].median().reset_index()
+    m = m.merge(fallback, on=keys, how="left", suffixes=("", "_any"))
+    for c in cols.values():
+        m[c] = m[c].fillna(m[f"{c}_any"])
+    m = m.drop(columns=[f"{c}_any" for c in cols.values()])
     m["speedup_compute"] = m.seq_compute / m.t_compute_median
     m["speedup_total"] = m.seq_total / m.t_total_median
     cpu = m.impl.isin(["omp", "mpi", "seq"])
     m["eff_compute"] = (m.speedup_compute / m.p).where(cpu)
     m["eff_total"] = (m.speedup_total / m.p).where(cpu)
+    # effective memory bandwidth: every sweep streams the whole matrix A (8 n^2 bytes);
+    # dot product streams x and y (16 n bytes) per repetition
+    ls = m.problem == "linsys"
+    m["gbps"] = (8.0 * m.n ** 2 * m.iters / m.t_compute_median / 1e9).where(ls,
+                16.0 * m.n / m.t_compute_median / 1e9)
     return m
 
 
@@ -225,10 +238,40 @@ def fig_cuda(m):
         ax.barh(g.variant, g.t_compute_median * 1e3, xerr=[e * 1e3 for e in err], capsize=2)
         for y, (t, it) in enumerate(zip(g.t_compute_median, g.iters)):
             ax.text(t * 1e3, y, f" {int(it)} it", va="center", fontsize=6)
-        ax.set_xscale("log")
         ax.set_title(f"GPU Jacobi n = {n}")
-        ax.set_xlabel("t_compute (ms, log)")
+        ax.set_xlabel("t_compute (ms)")
+        ax.set_xlim(0, g.t_compute_max.max() * 1e3 * 1.18)
     save(fig, "cuda_variants.png")
+
+
+def fig_jacobi_compare(m):
+    """Best configuration of each implementation for Jacobi, per problem size."""
+    d = m[(m.group.isin(["jacobi", "cuda"])) & (m.method == "jacobi") & (m.stop == "diff")]
+    d = d[~d.variant.str.contains("inplace")]  # inplace is no longer pure Jacobi
+    if d.empty:
+        return
+    best = d.loc[d.groupby(["impl", "n"]).t_compute_median.idxmin()]
+    order = ["seq", "omp", "mpi", "cuda"]
+    sizes = sorted(best.n.unique())
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8))
+    w = 0.2
+    for k, impl in enumerate(order):
+        b = best[best.impl == impl].set_index("n").reindex(sizes)
+        xs = [i + (k - 1.5) * w for i in range(len(sizes))]
+        axes[0].bar(xs, b.t_compute_median, w, label=impl)
+        axes[1].bar(xs, b.gbps, w, label=impl)
+        for x, t, pp in zip(xs, b.t_compute_median, b.p):
+            if impl in ("omp", "mpi") and pd.notna(pp):
+                axes[0].text(x, t, f"p={int(pp)}", ha="center", va="bottom", fontsize=6)
+    for ax in axes:
+        ax.set_xticks(range(len(sizes)))
+        ax.set_xticklabels([f"n={n}" for n in sizes])
+    axes[0].set_yscale("log")
+    axes[0].set_ylabel("t_compute (s, median, log)")
+    axes[1].set_ylabel("effective bandwidth (GB/s)")
+    axes[0].legend()
+    fig.suptitle("Jacobi: best configuration of each implementation")
+    save(fig, "jacobi_compare.png")
 
 
 def main():
@@ -242,13 +285,14 @@ def main():
     cols = ["group", "problem", "impl", "method", "variant", "stop", "n", "p", "runs", "iters",
             "t_init_median", "t_compute_median", "t_compute_min", "t_compute_max", "t_compute_iqr",
             "t_compute_std", "t_comm_median", "t_total_median", "speedup_compute", "eff_compute",
-            "speedup_total", "eff_total", "err_max", "resid_max"]
+            "speedup_total", "eff_total", "gbps", "err_max", "resid_max"]
     m[cols].to_csv(os.path.join(OUT, "speedup.csv"), index=False, float_format="%.6g")
     print("  ->", "results/summary.csv, results/speedup.csv")
 
     fig_dot(m)
     fig_scaling(m, "jacobi", "jacobi", "Jacobi: speedup & efficiency (vs. sequential Jacobi)", "jacobi_scaling.png")
     fig_breakdown(m, "jacobi", "jacobi", "jacobi_breakdown.png")
+    fig_jacobi_compare(m)
     fig_sync(m)
     fig_gs(m)
     fig_cuda(m)

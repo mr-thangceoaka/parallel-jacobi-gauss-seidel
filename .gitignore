@@ -6,3 +6,4 @@ bin/
 tests/test_out.csv
 tests/failed_runs.txt
 __pycache__/
+results_run.log

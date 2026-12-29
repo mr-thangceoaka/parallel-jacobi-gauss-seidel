@@ -1,13 +1,3 @@
-/*
- * common.h - Shared utilities for all versions (seq / OpenMP / MPI / CUDA)
- *   - High-resolution wall-clock timer
- *   - DETERMINISTIC pseudo-random generator indexed by (i, j): every version and
- *     every partitioning produces the SAME data -> fair comparison.
- *   - Generator for a diagonally dominant system A x = b (Jacobi / Gauss-Seidel converge)
- *   - Command-line parsing, CSV result output
- *
- * Header-only, C99 and C++ compatible (nvcc/MSVC).
- */
 #ifndef TTSS_COMMON_H
 #define TTSS_COMMON_H
 
@@ -17,9 +7,6 @@
 #include <stdint.h>
 #include <math.h>
 
-/* ------------------------------------------------------------------ */
-/* Timer                                                               */
-/* ------------------------------------------------------------------ */
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -47,9 +34,6 @@ static inline double wtime(void)
 }
 #endif
 
-/* ------------------------------------------------------------------ */
-/* Deterministic random numbers: value depends only on (seed, i, j)    */
-/* ------------------------------------------------------------------ */
 static inline uint64_t splitmix64(uint64_t x)
 {
     x += 0x9E3779B97F4A7C15ULL;
@@ -58,20 +42,15 @@ static inline uint64_t splitmix64(uint64_t x)
     return x ^ (x >> 31);
 }
 
-/* uniform double in [0, 1) */
 static inline double hash_u01(uint64_t seed, uint64_t i, uint64_t j)
 {
     uint64_t h = splitmix64(splitmix64(seed + i) + j);
     return (double)(h >> 11) * (1.0 / 9007199254740992.0);
 }
 
-/* ------------------------------------------------------------------ */
-/* Common task: dot product                                            */
-/* ------------------------------------------------------------------ */
 static inline double dot_x(uint64_t seed, int64_t i) { return hash_u01(seed, 1, (uint64_t)i); }
 static inline double dot_y(uint64_t seed, int64_t i) { return hash_u01(seed, 2, (uint64_t)i) - 0.5; }
 
-/* Kahan-compensated dot product - used as the reference value */
 static inline double kahan_dot(const double *x, const double *y, long long n)
 {
     double s = 0.0, c = 0.0;
@@ -84,16 +63,6 @@ static inline double kahan_dot(const double *x, const double *y, long long n)
     return s;
 }
 
-/* ------------------------------------------------------------------ */
-/* Group task: linear system A x = b                                    */
-/*   A[i][j] ~ U[0,1)  (j != i)                                         */
-/*   A[i][i] = alpha * sum_{j!=i} A[i][j]   (alpha > 1: diag. dominant)  */
-/*   x*_j    = 1 + U[0,1)   (known exact solution -> true error)         */
-/*   b       = A x*                                                     */
-/* Every row of D^-1 R sums to 1/alpha and R >= 0, so the spectral      */
-/* radius of the Jacobi iteration matrix is exactly 1/alpha             */
-/* -> the number of iterations is controllable.                         */
-/* ------------------------------------------------------------------ */
 static inline double xtrue_val(uint64_t seed, int64_t j) { return 1.0 + hash_u01(seed, 0xABCDEFULL, (uint64_t)j); }
 
 static inline void gen_xtrue(uint64_t seed, int64_t n, double *xt)
@@ -101,7 +70,6 @@ static inline void gen_xtrue(uint64_t seed, int64_t n, double *xt)
     for (int64_t j = 0; j < n; ++j) xt[j] = xtrue_val(seed, j);
 }
 
-/* Generate row i of A into row[0..n-1] and return b_i. Needs xt (exact solution). */
 static inline double gen_row(uint64_t seed, int64_t i, int64_t n, double alpha,
                              const double *xt, double *row)
 {
@@ -115,30 +83,27 @@ static inline double gen_row(uint64_t seed, int64_t i, int64_t n, double alpha,
         s += v;
         b += v * xt[j];
     }
-    if (s == 0.0) s = 1.0; /* n == 1 */
+    if (s == 0.0) s = 1.0;
     row[i] = alpha * s;
     b += row[i] * xt[i];
     return b;
 }
 
-/* ------------------------------------------------------------------ */
-/* Command-line options                                                */
-/* ------------------------------------------------------------------ */
 typedef struct {
-    long long n;          /* problem size                                  */
-    int p;                /* number of threads (OpenMP)                    */
-    int run;              /* run index (written to CSV)                    */
-    int maxit;            /* maximum number of iterations                  */
-    int check;            /* test convergence every `check` iterations     */
-    int inner;            /* (dot) repeat the kernel R times for timing    */
-    double alpha;         /* diagonal dominance factor                     */
-    double tol;           /* stopping tolerance                            */
+    long long n;
+    int p;
+    int run;
+    int maxit;
+    int check;
+    int inner;
+    double alpha;
+    double tol;
     uint64_t seed;
-    const char *method;   /* jacobi | gs                                   */
-    const char *variant;  /* implementation variant                        */
-    const char *stop;     /* diff | resid                                  */
-    const char *csv;      /* result CSV file (NULL: do not write)          */
-    const char *dist;     /* (MPI) gen | scatter                           */
+    const char *method;
+    const char *variant;
+    const char *stop;
+    const char *csv;
+    const char *dist;
     int quiet;
 } Config;
 
@@ -191,12 +156,9 @@ static inline int cfg_parse(Config *c, int argc, char **argv)
     return 0;
 }
 
-/* ------------------------------------------------------------------ */
-/* Results                                                             */
-/* ------------------------------------------------------------------ */
 typedef struct {
-    const char *problem;  /* dot | linsys        */
-    const char *impl;     /* seq | omp | mpi | cuda */
+    const char *problem;
+    const char *impl;
     const char *method;
     const char *variant;
     const char *stop;
@@ -205,12 +167,12 @@ typedef struct {
     int run;
     int iters;
     int converged;
-    double t_init;        /* data generation / allocation / distribution */
-    double t_compute;     /* iteration loop (excluding t_comm)        */
-    double t_comm;        /* MPI: communication; CUDA: H2D + D2H      */
-    double t_total;       /* total time (init + solve)               */
-    double err;           /* linsys: ||x - x*||_inf ; dot: relative error */
-    double resid;         /* linsys: ||b - A x||_2 / ||b||_2 ; dot: value  */
+    double t_init;
+    double t_compute;
+    double t_comm;
+    double t_total;
+    double err;
+    double resid;
 } Result;
 
 #define CSV_HEADER "problem,impl,method,variant,stop,n,p,run,iters,converged,t_init,t_compute,t_comm,t_total,err,resid\n"
@@ -245,4 +207,4 @@ static inline void *xmalloc(size_t bytes)
     return p;
 }
 
-#endif /* TTSS_COMMON_H */
+#endif

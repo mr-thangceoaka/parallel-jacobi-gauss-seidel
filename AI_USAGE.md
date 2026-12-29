@@ -14,7 +14,7 @@ the team's machine. Its involvement:
 | Item | AI involvement | Files |
 |---|---|---|
 | Environment setup (MS-MPI, CUDA Toolkit, VS Build Tools via winget) | Ran the install commands, proposed by the AI and approved by the team | — |
-| PCAM design, choice of variants to compare | Proposed by the AI from the Topic 1 assignment | header comment of each file in `src/` |
+| PCAM design, choice of variants to compare | Proposed by the AI from the Topic 1 assignment | `src/` (design notes were in the file header comments up to commit `6037e1b`) |
 | Sequential, OpenMP, MPI and CUDA source code | First version written by the AI | `include/`, `src/` |
 | Deterministic data generator, CSV format | Written by the AI | `include/common.h` |
 | Build, test, experiment, analysis and plotting scripts | Written by the AI | `scripts/`, `tests/` |

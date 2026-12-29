@@ -1,26 +1,3 @@
-/*
- * linsys_cuda.cu - Jacobi iteration on the GPU (CUDA)
- *
- * PCAM:
- *   Partition    : each row i -> 1 task (computing x_i^{k+1})
- *   Communication: every task reads all of x^k from global memory; synchronisation between
- *                  iterations = kernel launch boundary; convergence reduction only when testing
- *   Agglomeration: --variant warp-*   : 1 WARP (32 threads) per row, reads A[i][:] contiguously (coalesced)
- *                  --variant thread-* : 1 THREAD per row (uncoalesced access to A -> slow baseline)
- *   Mapping      : 256 threads / block, blocks = ceil(n*32/256)
- *
- * Evaluating how the TWO SOLUTION VECTORS are stored (--variant <kernel>-<store>):
- *   pingpong : 2 vectors x, x_new on the GPU, only the pointers are swapped (no copy)
- *   copy     : 2 vectors, but x_new -> x is copied with cudaMemcpy D2D after every iteration
- *   inplace  : a single vector overwritten directly ("asynchronous"/chaotic Jacobi: the result
- *              depends on warp scheduling order, no longer pure Jacobi; saves n*8 bytes)
- *
- * --check K : run the reduction kernel + copy one scalar to the host only every K iterations
- *
- * Timing: t_init = host data generation + cudaMalloc
- *         t_comm = copy A, b to the GPU + copy x back
- *         t_compute = whole iteration loop on the GPU (incl. copying convergence scalars back)
- */
 #include "common.h"
 #include <cuda_runtime.h>
 
@@ -35,7 +12,6 @@ __inline__ __device__ double warp_sum(double v)
     return v;
 }
 
-/* 1 warp per row */
 __global__ void k_jacobi_warp(const double *__restrict__ A, const double *__restrict__ b,
                               const double *x, double *xn, double *dv, double *rv, long long n)
 {
@@ -54,7 +30,6 @@ __global__ void k_jacobi_warp(const double *__restrict__ A, const double *__rest
     }
 }
 
-/* 1 thread per row */
 __global__ void k_jacobi_thread(const double *__restrict__ A, const double *__restrict__ b,
                                 const double *x, double *xn, double *dv, double *rv, long long n)
 {
@@ -69,7 +44,6 @@ __global__ void k_jacobi_thread(const double *__restrict__ A, const double *__re
     rv[row] = r * r;
 }
 
-/* single-block reduction: op = 0 -> max, op = 1 -> sum */
 __global__ void k_reduce(const double *v, long long n, int op, double *out)
 {
     __shared__ double sh[1024];
@@ -104,9 +78,8 @@ int main(int argc, char **argv)
     const int stop_resid = strcmp(cfg.stop, "resid") == 0;
     const long long n = cfg.n;
 
-    CK(cudaFree(0)); /* create the context before timing */
+    CK(cudaFree(0));
 
-    /* ---------------- host initialisation ---------------- */
     double t0 = wtime();
     double *A  = (double *)xmalloc((size_t)n * n * sizeof(double));
     double *b  = (double *)xmalloc((size_t)n * sizeof(double));
@@ -130,7 +103,6 @@ int main(int argc, char **argv)
     CK(cudaMalloc(&dscal, sizeof(double)));
     double t1 = wtime();
 
-    /* ---------------- H2D ---------------- */
     CK(cudaMemcpy(dA, A, (size_t)n * n * sizeof(double), cudaMemcpyHostToDevice));
     CK(cudaMemcpy(db, b, (size_t)n * sizeof(double), cudaMemcpyHostToDevice));
     CK(cudaMemset(dx, 0, (size_t)n * sizeof(double)));
@@ -138,7 +110,6 @@ int main(int argc, char **argv)
     CK(cudaDeviceSynchronize());
     double t2 = wtime();
 
-    /* ---------------- iteration ---------------- */
     int blocks = k_warp ? (int)((n * 32 + TPB - 1) / TPB) : (int)((n + TPB - 1) / TPB);
     int it = 0, conv = 0;
     while (it < cfg.maxit && !conv) {
@@ -150,7 +121,7 @@ int main(int argc, char **argv)
         if (it % cfg.check == 0) {
             double v;
             k_reduce<<<1, 1024>>>(stop_resid ? drv : ddv, n, stop_resid, dscal);
-            CK(cudaMemcpy(&v, dscal, sizeof(double), cudaMemcpyDeviceToHost)); /* implicit sync */
+            CK(cudaMemcpy(&v, dscal, sizeof(double), cudaMemcpyDeviceToHost));
             conv = stop_resid ? (sqrt(v) / bnorm < cfg.tol) : (v < cfg.tol);
         }
     }
@@ -158,11 +129,9 @@ int main(int argc, char **argv)
     CK(cudaDeviceSynchronize());
     double t3 = wtime();
 
-    /* ---------------- D2H ---------------- */
     CK(cudaMemcpy(x, dx, (size_t)n * sizeof(double), cudaMemcpyDeviceToHost));
     double t4 = wtime();
 
-    /* ---------------- verification on the host ---------------- */
     double err = 0.0, rr = 0.0;
     for (long long i = 0; i < n; ++i) {
         const double *Ai = A + i * n;

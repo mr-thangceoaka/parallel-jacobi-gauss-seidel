@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-analyze.py - Aggregate experiment results and draw the figures.
-
-Input  : results/raw/*.csv  (one row = one run)
-Output : results/summary.csv     - per-configuration statistics: median, min, max, Q1, Q3, IQR, std
-         results/speedup.csv     - speedup and efficiency vs. the sequential median
-         results/figures/*.png   - figures
-
-Speedup S(p)    = T_seq / T_par(p)   (median t_compute; same for t_total)
-Efficiency E(p) = S(p) / p           (OpenMP / MPI only; the GPU has no comparable "p")
-
-Usage: python scripts/analyze.py
-"""
 import glob
 import os
 import sys
@@ -32,14 +19,11 @@ METRICS = ["t_init", "t_compute", "t_comm", "t_total"]
 
 plt.rcParams.update({"figure.dpi": 130, "font.size": 9, "axes.grid": True, "grid.alpha": 0.3})
 
-
 def q1(s):
     return s.quantile(0.25)
 
-
 def q3(s):
     return s.quantile(0.75)
-
 
 def load():
     files = sorted(glob.glob(os.path.join(RAW, "*.csv")))
@@ -52,7 +36,6 @@ def load():
         frames.append(d)
     return pd.concat(frames, ignore_index=True)
 
-
 def summarize(df):
     agg = {m: ["median", "min", "max", q1, q3, "std"] for m in METRICS}
     agg.update({"iters": "median", "converged": "min", "err": "max", "resid": "max", "run": "count"})
@@ -64,11 +47,7 @@ def summarize(df):
         s[f"{m}_iqr"] = s[f"{m}_q3"] - s[f"{m}_q1"]
     return s.reset_index()
 
-
 def add_speedup(s):
-    """Speedup vs. the sequential run with the same problem / method / stop / n.
-    The sequential run of the same experiment group is preferred; groups without one
-    (e.g. cuda) fall back to the median of the sequential runs of the other groups."""
     keys = ["problem", "method", "stop", "n"]
     cols = {"t_compute_median": "seq_compute", "t_total_median": "seq_total"}
     seq = s[s.impl == "seq"][["group"] + keys + list(cols)].rename(columns=cols)
@@ -83,17 +62,13 @@ def add_speedup(s):
     cpu = m.impl.isin(["omp", "mpi", "seq"])
     m["eff_compute"] = (m.speedup_compute / m.p).where(cpu)
     m["eff_total"] = (m.speedup_total / m.p).where(cpu)
-    # effective memory bandwidth: every sweep streams the whole matrix A (8 n^2 bytes);
-    # dot product streams x and y (16 n bytes) per repetition
     ls = m.problem == "linsys"
     m["gbps"] = (8.0 * m.n ** 2 * m.iters / m.t_compute_median / 1e9).where(ls,
                 16.0 * m.n / m.t_compute_median / 1e9)
     return m
 
-
 def label(r):
     return f"{r.impl}:{r.variant}"
-
 
 def save(fig, name):
     path = os.path.join(FIG, name)
@@ -102,8 +77,6 @@ def save(fig, name):
     plt.close(fig)
     print("  ->", os.path.relpath(path, ROOT))
 
-
-# ------------------------------------------------------------------ #
 def fig_dot(m):
     d = m[m.group == "dot"]
     if d.empty:
@@ -125,7 +98,6 @@ def fig_dot(m):
     axes_list[-1].legend(fontsize=6, loc="upper left")
     save(fig, "dot_speedup.png")
 
-    # absolute time at the largest size, best p
     n = sizes[-1]
     dn = d[d.n == n].copy()
     best = dn.loc[dn.groupby(["impl", "variant"]).t_compute_median.idxmin()].sort_values("t_compute_median")
@@ -138,7 +110,6 @@ def fig_dot(m):
     ax.set_title(f"Dot product n = {n:.0e}: best configuration of each variant")
     ax.invert_yaxis()
     save(fig, "dot_best.png")
-
 
 def fig_scaling(m, group, method, title, fname):
     d = m[(m.group == group) & (m.method == method)]
@@ -164,7 +135,6 @@ def fig_scaling(m, group, method, title, fname):
     fig.suptitle(title)
     save(fig, fname)
 
-
 def fig_breakdown(m, group, method, fname):
     d = m[(m.group == group) & (m.method == method)]
     if d.empty:
@@ -185,7 +155,6 @@ def fig_breakdown(m, group, method, fname):
     ax.legend()
     save(fig, fname)
 
-
 def fig_sync(m):
     d = m[(m.group == "sync") & (m.impl != "seq")]
     if d.empty:
@@ -204,7 +173,6 @@ def fig_sync(m):
             ax.set_xlabel("t_compute (s)")
         fig.suptitle(f"Jacobi n = {n}: reduction organisation / test every k iterations / vector gathering")
         save(fig, f"sync_n{n}.png")
-
 
 def fig_gs(m):
     d = m[m.group == "gs"]
@@ -225,7 +193,6 @@ def fig_gs(m):
     fig.suptitle("Gauss-Seidel: exact GS (rowdot) vs block GS (hybrid with Jacobi)")
     save(fig, "gs.png")
 
-
 def fig_cuda(m):
     d = m[m.group == "cuda"]
     if d.empty:
@@ -243,11 +210,9 @@ def fig_cuda(m):
         ax.set_xlim(0, g.t_compute_max.max() * 1e3 * 1.18)
     save(fig, "cuda_variants.png")
 
-
 def fig_jacobi_compare(m):
-    """Best configuration of each implementation for Jacobi, per problem size."""
     d = m[(m.group.isin(["jacobi", "cuda"])) & (m.method == "jacobi") & (m.stop == "diff")]
-    d = d[~d.variant.str.contains("inplace")]  # inplace is no longer pure Jacobi
+    d = d[~d.variant.str.contains("inplace")]
     if d.empty:
         return
     best = d.loc[d.groupby(["impl", "n"]).t_compute_median.idxmin()]
@@ -273,7 +238,6 @@ def fig_jacobi_compare(m):
     fig.suptitle("Jacobi: best configuration of each implementation")
     save(fig, "jacobi_compare.png")
 
-
 def main():
     df = load()
     bad = df[(df.problem == "linsys") & (df.converged != 1)]
@@ -296,7 +260,6 @@ def main():
     fig_sync(m)
     fig_gs(m)
     fig_cuda(m)
-
 
 if __name__ == "__main__":
     main()

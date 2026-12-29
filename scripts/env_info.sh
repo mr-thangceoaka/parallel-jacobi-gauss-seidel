@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Print the test environment (CPU/GPU, cores, RAM, OS, compiler, libraries)
 cd "$(dirname "$0")/.."
 source scripts/env.sh
 echo "Measured on: $(date '+%Y-%m-%d %H:%M:%S')"

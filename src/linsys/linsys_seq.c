@@ -1,17 +1,3 @@
-/*
- * linsys_seq.c - Solve A x = b with Jacobi / Gauss-Seidel iteration (sequential)
- *
- * Jacobi      : x_i^{k+1} = x_i^k + (b_i - sum_j A_ij x_j^k) / A_ii       (needs 2 vectors x, x_new)
- * Gauss-Seidel: x_i       = x_i   + (b_i - sum_j A_ij x_j)   / A_ii       (in-place update, 1 vector)
- *
- * Writing the update as "x + r_i / A_ii" removes the j != i branch from the inner loop
- * and gives the residual r_i = b_i - (A x^k)_i of the old vector for free (Jacobi)
- * -> the residual stopping criterion needs no extra matrix-vector product.
- *
- * Stopping criterion (--stop):
- *   diff  : ||x^{k+1} - x^k||_inf < tol
- *   resid : ||b - A x^k||_2 / ||b||_2 < tol
- */
 #include "common.h"
 
 int main(int argc, char **argv)
@@ -22,7 +8,6 @@ int main(int argc, char **argv)
     const int is_gs = strcmp(cfg.method, "gs") == 0;
     const int stop_resid = strcmp(cfg.stop, "resid") == 0;
 
-    /* ---------------- initialisation ---------------- */
     double t0 = wtime();
     double *A  = (double *)xmalloc((size_t)n * n * sizeof(double));
     double *b  = (double *)xmalloc((size_t)n * sizeof(double));
@@ -36,7 +21,6 @@ int main(int argc, char **argv)
     bnorm = sqrt(bnorm);
     double t1 = wtime();
 
-    /* ---------------- iteration ---------------- */
     int it = 0, conv = 0;
     for (it = 0; it < cfg.maxit && !conv;) {
         double diff = 0.0, r2 = 0.0;
@@ -70,7 +54,6 @@ int main(int argc, char **argv)
     }
     double t2 = wtime();
 
-    /* ---------------- verification (not timed) ---------------- */
     double err = 0.0, rr = 0.0;
     for (long long i = 0; i < n; ++i) {
         const double *Ai = A + i * n;

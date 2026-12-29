@@ -1,25 +1,3 @@
-/*
- * linsys_omp.c - Parallel Jacobi / Gauss-Seidel with OpenMP
- *
- * PCAM (Jacobi):
- *   Partition    : each row i (computing x_i^{k+1}) is a task; n independent tasks per iteration
- *   Communication: every task reads ALL of x^k (shared memory -> only a barrier between iterations)
- *                  + one reduction (max |dx| or sum r^2) for the convergence test
- *   Agglomeration: blocks of n/p contiguous rows per thread (schedule static) -> streaming access to A
- *   Mapping      : 1 row block <-> 1 thread
- *
- * --method jacobi --variant:
- *   forred  : one "#pragma omp parallel for reduction(...)" per iteration (fork/join every iteration)
- *   persist : a single parallel region, "omp for reduction" inside, "omp single" for the test
- *   crit    : a single parallel region, per-thread max/sum combined with "omp critical"
- *   (With --check K: reduction + test only every K iterations -> less synchronisation)
- *
- * --method gs --variant:
- *   rowdot  : EXACT Gauss-Seidel; parallelise the dot product of each row
- *             (n synchronisation points per sweep -> very high synchronisation cost)
- *   block   : block Gauss-Seidel (hybrid with Jacobi): inside its own block a thread uses the
- *             newest values (GS), across blocks the previous sweep (Jacobi). Deterministic, 2 vectors.
- */
 #include "common.h"
 #include <omp.h>
 
@@ -43,7 +21,6 @@ static void sys_init(System *S, const Config *cfg)
     {
 #pragma omp for schedule(static)
         for (long long j = 0; j < n; ++j) { S->xt[j] = xtrue_val(cfg->seed, j); S->x[j] = 0.0; S->xn[j] = 0.0; }
-        /* first-touch: the thread that processes row i also initialises row i */
 #pragma omp for schedule(static) reduction(+:bn)
         for (long long i = 0; i < n; ++i) {
             S->b[i] = gen_row(cfg->seed, i, n, cfg->alpha, S->xt, S->A + i * n);
@@ -53,9 +30,6 @@ static void sys_init(System *S, const Config *cfg)
     S->bnorm = sqrt(bn);
 }
 
-/* ------------------------------------------------------------------ */
-/* Jacobi                                                              */
-/* ------------------------------------------------------------------ */
 static int jacobi_forred(System *S, const Config *cfg, int stop_resid, int *conv)
 {
     const long long n = S->n;
@@ -87,14 +61,14 @@ static int jacobi_persist(System *S, const Config *cfg, int stop_resid, int use_
 {
     const long long n = S->n;
     double *A = S->A, *b = S->b;
-    double *x = S->x, *xn = S->xn;   /* shared, only swapped inside omp single */
+    double *x = S->x, *xn = S->xn;
     int it = 0, done = 0;
-    double diff = 0.0, r2 = 0.0;     /* shared reduction targets */
+    double diff = 0.0, r2 = 0.0;
 
 #pragma omp parallel
     {
         while (!done) {
-            int need = ((it + 1) % cfg->check == 0); /* test convergence in this iteration? */
+            int need = ((it + 1) % cfg->check == 0);
             double ldiff = 0.0, lr2 = 0.0;
             if (use_critical || !need) {
 #pragma omp for schedule(static)
@@ -107,7 +81,6 @@ static int jacobi_persist(System *S, const Config *cfg, int stop_resid, int use_
                     lr2 += r * r;
                     if (fabs(d) > ldiff) ldiff = fabs(d);
                 }
-                /* implicit barrier at the end of omp for */
                 if (need) {
 #pragma omp critical
                     {
@@ -138,16 +111,13 @@ static int jacobi_persist(System *S, const Config *cfg, int stop_resid, int use_
                     diff = 0.0; r2 = 0.0;
                 }
                 if (it >= cfg->maxit) done = 1;
-            } /* implicit barrier of single: all threads see the new x, xn, done */
+            }
         }
     }
     S->x = x; S->xn = xn;
     return it;
 }
 
-/* ------------------------------------------------------------------ */
-/* Gauss-Seidel                                                        */
-/* ------------------------------------------------------------------ */
 static int gs_rowdot(System *S, const Config *cfg, int stop_resid, int *conv)
 {
     const long long n = S->n;
@@ -161,7 +131,6 @@ static int gs_rowdot(System *S, const Config *cfg, int stop_resid, int *conv)
                 const double *Ai = A + i * n;
 #pragma omp for schedule(static) reduction(+:s)
                 for (long long j = 0; j < n; ++j) s += Ai[j] * x[j];
-                /* implicit barrier -> s is fully reduced */
 #pragma omp single
                 {
                     double r = b[i] - s, d = r / Ai[i];
@@ -169,7 +138,7 @@ static int gs_rowdot(System *S, const Config *cfg, int stop_resid, int *conv)
                     r2 += r * r;
                     if (fabs(d) > diff) diff = fabs(d);
                     s = 0.0;
-                } /* implicit barrier -> all threads see the new x[i] */
+                }
             }
 #pragma omp single
             {
@@ -204,9 +173,9 @@ static int gs_block(System *S, const Config *cfg, int stop_resid, int *conv)
             for (long long i = lo; i < hi; ++i) {
                 const double *Ai = A + i * n;
                 double s = 0.0;
-                for (long long j = 0; j < lo; ++j) s += Ai[j] * x[j];   /* other blocks: old values */
-                for (long long j = lo; j < i; ++j) s += Ai[j] * xn[j];  /* own block: new values */
-                for (long long j = i; j < n; ++j) s += Ai[j] * x[j];    /* remainder: old values */
+                for (long long j = 0; j < lo; ++j) s += Ai[j] * x[j];
+                for (long long j = lo; j < i; ++j) s += Ai[j] * xn[j];
+                for (long long j = i; j < n; ++j) s += Ai[j] * x[j];
                 double r = b[i] - s, d = r / Ai[i];
                 xn[i] = x[i] + d;
                 lr2 += r * r;
@@ -258,7 +227,6 @@ int main(int argc, char **argv)
     else { fprintf(stderr, "method/invalid variant: %s/%s\n", cfg.method, cfg.variant); return 1; }
     double t2 = wtime();
 
-    /* verification (not timed) */
     const long long n = S.n;
     double err = 0.0, rr = 0.0;
 #pragma omp parallel for reduction(max:err) reduction(+:rr)

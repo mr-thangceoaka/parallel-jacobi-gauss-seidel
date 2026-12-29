@@ -1,18 +1,12 @@
 #!/usr/bin/env bash
-# Correctness test suite: run every version / variant on small inputs and check
-#   - linsys: converged (converged=1) and ||x - x*||_inf < 1e-6
-#   - dot   : relative error vs. Kahan sum < 1e-10
-# Extra check: the Jacobi iteration count of every parallel version must EQUAL the
-# sequential one (Jacobi is deterministic; parallelisation must not change it).
-# Usage: bash tests/run_tests.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
 
 OUT=tests/test_out.csv
 rm -f "$OUT"
-N=300          # small size
-ND=100003      # vector length (prime -> uneven split across threads/ranks)
+N=300
+ND=100003
 
 run() { echo "  \$ $*"; "$@" --quiet --csv "$OUT" || echo "FAILED_TO_RUN,$*" >> tests/failed_runs.txt; }
 rm -f tests/failed_runs.txt
@@ -55,7 +49,6 @@ NR == 1 { next }
   ok = 1
   if ($1 == "dot")   { if ($15 + 0 > 1e-10) ok = 0 }
   else               { if ($10 != 1 || $15 + 0 > 1e-6) ok = 0 }
-  # deterministic Jacobi (check=1, stop=diff): iteration count must match sequential
   if ($1 == "linsys" && $3 == "jacobi" && $5 == "diff") {
     if ($2 == "seq") ref = $9
     else if ($4 ~ /-k1$/ && $4 !~ /inplace/) { if (ref != "" && $9 != ref) { ok = 0; why = " (iters " $9 " != seq " ref ")" } }

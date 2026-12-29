@@ -1,4 +1,3 @@
-/* dot_seq.c - Sequential dot product (reference / baseline) */
 #include "common.h"
 
 int main(int argc, char **argv)

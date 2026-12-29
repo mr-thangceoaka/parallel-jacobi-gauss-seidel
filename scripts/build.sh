@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Build the CPU versions (sequential, OpenMP, MPI) with GCC.
-# Usage: bash scripts/build.sh
-# Overridable environment variables: CC, CFLAGS, MPI_INC, MPI_LIB
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -9,7 +6,6 @@ CC=${CC:-gcc}
 CFLAGS=${CFLAGS:-"-O3 -march=native -std=c11 -Wall -Wextra -Wno-unused-parameter"}
 mkdir -p bin
 
-# MS-MPI SDK location on Windows; on Linux mpicc is used instead
 if command -v mpicc >/dev/null 2>&1; then
     MPICC="mpicc"; MPIFLAGS=()
 else

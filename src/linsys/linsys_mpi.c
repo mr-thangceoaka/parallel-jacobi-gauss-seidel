@@ -1,24 +1,3 @@
-/*
- * linsys_mpi.c - Parallel Jacobi / block Gauss-Seidel with MPI
- *
- * PCAM:
- *   Partition    : each row i of A (computing x_i) is a task
- *   Communication: in every iteration EVERY task needs ALL of x^k (dense matrix)
- *                  -> gather the vector (all-gather) after each iteration
- *                  + a global reduction (max |dx| / sum r^2) for the convergence test
- *   Agglomeration: partition into contiguous ROW BLOCKS (n/p rows per rank)
- *                  -> each rank holds A_loc (n/p x n), b_loc and a full copy of x
- *   Mapping      : 1 row block <-> 1 MPI process
- *
- * --dist gen      : each rank generates its own rows (initialisation is parallel too)
- * --dist scatter  : rank 0 generates all of A, b then MPI_Scatterv by rows (simulates reading a file)
- *
- * --variant allgather : gather x with MPI_Allgatherv
- * --variant gatherbc  : MPI_Gatherv to rank 0 + MPI_Bcast (two steps, for comparison)
- * --check K           : MPI_Allreduce convergence test every K iterations (less synchronisation)
- *
- * --method gs : Gauss-Seidel inside a rank's block, Jacobi across ranks (block-GS / hybrid)
- */
 #include <mpi.h>
 #include "common.h"
 
@@ -41,7 +20,6 @@ int main(int argc, char **argv)
     }
     const long long n = cfg.n;
 
-    /* ------------- row partition ------------- */
     int *counts = (int *)xmalloc(size * sizeof(int));
     int *displs = (int *)xmalloc(size * sizeof(int));
     {
@@ -53,14 +31,13 @@ int main(int argc, char **argv)
     }
     const long long nloc = counts[rank], lo = displs[rank];
 
-    /* ------------- initialisation ------------- */
     MPI_Barrier(MPI_COMM_WORLD);
     double t0 = MPI_Wtime();
     double *Aloc = (double *)xmalloc((size_t)nloc * n * sizeof(double));
     double *bloc = (double *)xmalloc((size_t)nloc * sizeof(double));
     double *xt   = (double *)xmalloc((size_t)n * sizeof(double));
     double *x    = (double *)calloc((size_t)n, sizeof(double));
-    double *xnew = (double *)calloc((size_t)nloc + 1, sizeof(double)); /* this rank's new part */
+    double *xnew = (double *)calloc((size_t)nloc + 1, sizeof(double));
     gen_xtrue(cfg.seed, n, xt);
     double t_dist = 0.0;
     if (strcmp(cfg.dist, "scatter") == 0) {
@@ -73,7 +50,6 @@ int main(int argc, char **argv)
             rc = (int *)xmalloc(size * sizeof(int));
             rd = (int *)xmalloc(size * sizeof(int));
         }
-        /* send whole rows: a "row" datatype avoids int overflow when n*n is large */
         MPI_Datatype row_t;
         MPI_Type_contiguous((int)n, MPI_DOUBLE, &row_t);
         MPI_Type_commit(&row_t);
@@ -94,7 +70,6 @@ int main(int argc, char **argv)
     MPI_Barrier(MPI_COMM_WORLD);
     double t1 = MPI_Wtime();
 
-    /* ------------- iteration ------------- */
     double t_comm = 0.0, t_comp = 0.0;
     int it = 0, conv = 0;
     while (it < cfg.maxit && !conv) {
@@ -117,7 +92,6 @@ int main(int argc, char **argv)
             if (fabs(d) > diff) diff = fabs(d);
         }
         double c = MPI_Wtime();
-        /* gather the solution vector */
         if (use_allgather) {
             MPI_Allgatherv(xnew, (int)nloc, MPI_DOUBLE, x, counts, displs, MPI_DOUBLE, MPI_COMM_WORLD);
         } else {
@@ -137,7 +111,6 @@ int main(int argc, char **argv)
     MPI_Barrier(MPI_COMM_WORLD);
     double t2 = MPI_Wtime();
 
-    /* ------------- verification (not timed) ------------- */
     double loc2[2] = {0.0, 0.0}, glob2[2];
     double err_loc = 0.0, err = 0.0;
     for (long long ii = 0; ii < nloc; ++ii) {

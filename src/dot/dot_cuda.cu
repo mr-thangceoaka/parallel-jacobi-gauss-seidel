@@ -1,18 +1,3 @@
-/*
- * dot_cuda.cu - Dot product on the GPU (CUDA)
- *
- * PCAM:
- *   Partition    : n products x[i]*y[i]
- *   Communication: hierarchical reduction: warp -> block (shared memory) -> grid
- *   Agglomeration: grid-stride loop, each thread accumulates many elements
- *   Mapping      : blocks = 4 x number of SMs, 256 threads/block
- *
- * --variant atomic  : in-block reduction in shared memory, block results combined with atomicAdd
- * --variant twopass : each block writes a partial sum, a second kernel adds the partials
- * --variant shuffle : in-warp reduction with __shfl_down_sync, then atomicAdd
- *
- * t_comm = H2D copy time of x, y (cudaEvent); t_compute = kernel + copying one scalar back.
- */
 #include "common.h"
 #include <cuda_runtime.h>
 
@@ -97,7 +82,7 @@ int main(int argc, char **argv)
 
     cudaDeviceProp prop;
     CK(cudaGetDeviceProperties(&prop, 0));
-    CK(cudaFree(0)); /* create the context before timing */
+    CK(cudaFree(0));
     int blocks = prop.multiProcessorCount * 4;
 
     double t0 = wtime();

@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Run all experiments, RUNS times per configuration (default 5), CSV output in results/raw/
-# Usage:  bash scripts/run_experiments.sh [group ...]
-#   groups: env dot jacobi sync gs cuda   (default: all)
-# Environment variables: RUNS=5  THREADS="1 2 4 8 16"  RANKS="1 2 4 8"
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
@@ -18,7 +14,6 @@ GROUPS_TO_RUN=${*:-"env dot jacobi sync gs cuda"}
 
 has_cuda() { [ -x bin/linsys_cuda.exe ] || [ -x bin/linsys_cuda ]; }
 
-# rep <csv> <command...> : run RUNS times, passing --run r and --csv
 rep() {
   local csv=$1; shift
   for r in $(seq 1 "$RUNS"); do

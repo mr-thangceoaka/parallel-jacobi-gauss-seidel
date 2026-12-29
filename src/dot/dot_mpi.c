@@ -1,19 +1,3 @@
-/*
- * dot_mpi.c - Parallel dot product with MPI (distributed memory)
- *
- * PCAM:
- *   Partition    : n products x[i]*y[i]
- *   Communication: one global reduction (log2 p tree steps inside MPI)
- *   Agglomeration: contiguous blocks of ~n/p elements per process
- *   Mapping      : 1 block <-> 1 MPI process (rank)
- *
- * --dist gen     : each rank generates its own part (no communication)
- * --dist scatter : rank 0 generates everything then MPI_Scatterv (simulates reading from one source)
- * --variant reduce    : MPI_Reduce to rank 0
- * --variant allreduce : MPI_Allreduce (every rank gets the result)
- *
- * Reported times = MAX over ranks (the slowest rank decides).
- */
 #include <mpi.h>
 #include "common.h"
 
@@ -30,7 +14,6 @@ int main(int argc, char **argv)
     int use_all = strcmp(cfg.variant, "allreduce") == 0;
     long long n = cfg.n;
 
-    /* block partition: rank r owns [lo, lo+cnt) */
     long long base = n / size, rem = n % size;
     long long cnt = base + (rank < rem ? 1 : 0);
     long long lo = rank * base + (rank < rem ? rank : rem);
@@ -80,7 +63,6 @@ int main(int argc, char **argv)
     }
     (void)sink;
 
-    /* reference: Kahan sum per block, then summed */
     double ref_loc = kahan_dot(x, y, cnt), ref = 0.0;
     MPI_Reduce(&ref_loc, &ref, 1, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
 
